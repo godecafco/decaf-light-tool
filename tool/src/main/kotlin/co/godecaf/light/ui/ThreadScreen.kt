@@ -184,7 +184,10 @@ private fun OutgoingMark(out: Outgoing, onTryAgain: () -> Unit) {
                 out.why?.let {
                     LightText(text = it.line, variant = LightTextVariant.Paragraph, lighten = true, align = TextAlign.End)
                 }
-                TextAction(Strings.TRY_AGAIN, onTryAgain, variant = LightTextVariant.Paragraph)
+                // too long: no Try again; the words wait in Reply to be shortened
+                if (out.why != Status.TooLong) {
+                    TextAction(Strings.TRY_AGAIN, onTryAgain, variant = LightTextVariant.Paragraph)
+                }
             }
         }
     }

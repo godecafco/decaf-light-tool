@@ -175,7 +175,8 @@ class LightApi(private val line: Line) {
 
     private fun sendAnswer(answer: LineAnswer): SendAnswer {
         val json = answer.json
-        // a 400/404 on a send is a send that did not go; the words are kept either way
+        // a 400/404/429 on a send is a send that did not go (429 "slow": retry the same nonce later;
+        // 400 "too-long": shorten it); the words are kept either way
         if (answer.status in 400..499 && answer.status != 402 && answer.status != 403 && json != null &&
             json["state"] != null
         ) {

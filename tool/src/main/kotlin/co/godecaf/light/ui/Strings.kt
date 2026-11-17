@@ -66,4 +66,6 @@ object Strings {
     const val LIMITED = "All is turned off in Decaf's settings on your Mac." // approved by Ali 2026-11-17
     const val NOT_FOUND = "Your Mac does not have this conversation." // approved by Ali 2026-11-17
     const val TROUBLE = "Your Mac could not do that." // approved by Ali 2026-11-17
+    const val SLOW = "Too many messages. Wait a minute." // DRAFT
+    const val TOO_LONG = "That message is too long." // DRAFT
 }

@@ -1,8 +1,11 @@
 package co.godecaf.light.ui
 
+import co.godecaf.light.api.ApiProblem
 import co.godecaf.light.api.LightApi
 import co.godecaf.light.api.ListView
 import co.godecaf.light.api.Person
+import co.godecaf.light.api.SendAnswer
+import co.godecaf.light.api.SendState
 import co.godecaf.light.line.LineFailure
 import co.godecaf.light.pair.PairResult
 import co.godecaf.light.store.Pairing
@@ -10,6 +13,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -482,6 +486,112 @@ class ViewModelTest {
         vm.send("hello"); advanceUntilIdle()
         assertEquals(Mark.NotSent, vm.state.value.mark)
         assertEquals(Status.NotFound, vm.state.value.why)
+    }
+
+    // ---- send limits
+
+    @Test fun sendLimitAnswersAreFailedSendsNamingWhy() = test {
+        line.on("/light/send", status = 429, json = """{"v":1,"state":"failed","error":"slow","line":{}}""", once = true)
+        line.on("/light/send", status = 400, json = """{"v":1,"state":"failed","error":"too-long","line":{}}""", once = true)
+        line.on("/light/new", status = 429, json = """{"v":1,"state":"failed","error":"slow","line":{}}""", once = true)
+        line.on("/light/new", status = 400, json = """{"v":1,"state":"failed","error":"too-long","line":{}}""", once = true)
+        line.on("/light/send", status = 500, json = """{"state":"failed","error":"engine"}""")
+        val slow = api.send(g, "hi", "nonceaaaaaaa")
+        val long = api.send(g, "hi", "nonceaaaaaaa")
+        assertEquals(SendAnswer(SendState.Failed, "slow"), slow)
+        assertEquals(SendAnswer(SendState.Failed, "too-long"), long)
+        assertEquals(Status.Slow, Status.ofSend(slow))
+        assertEquals(Status.TooLong, Status.ofSend(long))
+        assertEquals(Status.Slow, Status.ofSend(api.newMessage("+1", "hi", "nonceaaaaaaa")))
+        assertEquals(Status.TooLong, Status.ofSend(api.newMessage("+1", "hi", "nonceaaaaaaa")))
+        assertNull(Status.ofSend(SendAnswer(SendState.Failed, "not-delivered")))
+        // the engine faulted before Messages had it: a station problem, retried with the same nonce
+        val e = assertFailsWith<ApiProblem.StationTrouble> { api.send(g, "hi", "nonceaaaaaaa") }
+        assertEquals(Status.StationAway, Status.of(e))
+        assertEquals("Too many messages. Wait a minute.", Status.Slow.line)
+        assertEquals("That message is too long.", Status.TooLong.line)
+    }
+
+    @Test fun aSlowReplyKeepsItsWordsAndTryAgainSendsTheSameNonce() = test {
+        line.on("/light/thread?", json = threadJson)
+        line.on("/light/send", status = 429, json = """{"v":1,"state":"failed","error":"slow","line":{}}""", once = true)
+        line.on("/light/send", json = """{"state":"sent","error":""}""")
+        val vm = threadVm()
+        vm.reload(); advanceUntilIdle()
+        vm.reply("yes, 7"); advanceUntilIdle()
+        val out = vm.state.value.outgoing.single()
+        assertEquals(Mark.NotSent, out.mark)
+        assertEquals(Status.Slow, out.why)
+        assertEquals("yes, 7", out.text)
+        vm.retry(out.nonce); advanceUntilIdle()
+        assertEquals(listOf("nonceaaaaaaa", "nonceaaaaaaa"), line.calls.filter { it.method == "POST" }.map { it.form["nonce"] })
+        assertEquals(Mark.Sent, vm.state.value.outgoing.single().mark)
+    }
+
+    @Test fun aTooLongReplyGoesBackToTheDraftAndANewPressIsANewSend() = test {
+        line.on("/light/thread?", json = threadJson)
+        line.on("/light/send", status = 400, json = """{"v":1,"state":"failed","error":"too-long","line":{}}""", once = true)
+        line.on("/light/send", json = """{"state":"sent","error":""}""")
+        val vm = threadVm()
+        vm.reload(); advanceUntilIdle()
+        vm.reply("a very long reply"); advanceUntilIdle()
+        val out = vm.state.value.outgoing.single()
+        assertEquals(Mark.NotSent, out.mark)
+        assertEquals(Status.TooLong, out.why)
+        assertEquals("a very long reply", vm.state.value.draft)
+        // the same words would be too long again: Try again does not send them
+        vm.retry(out.nonce); advanceUntilIdle()
+        assertEquals(1, line.count("/light/send"))
+        vm.reply("shorter"); advanceUntilIdle()
+        val posts = line.calls.filter { it.method == "POST" }
+        assertEquals(listOf("nonceaaaaaaa", "noncebbbbbbb"), posts.map { it.form["nonce"] })
+        assertEquals("shorter", posts.last().form["text"])
+    }
+
+    @Test fun anEngineFaultOnAReplyIsTriedAgainWithTheSameNonce() = test {
+        line.on("/light/thread?", json = threadJson)
+        line.on("/light/send", status = 500, json = """{"state":"failed","error":"engine"}""", once = true)
+        line.on("/light/send", json = """{"state":"sent","error":""}""")
+        val vm = threadVm()
+        vm.reload(); advanceUntilIdle()
+        vm.reply("yes, 7"); advanceUntilIdle()
+        val out = vm.state.value.outgoing.single()
+        assertEquals(Mark.NotSent, out.mark)
+        assertEquals(Status.StationAway, out.why)
+        vm.retry(out.nonce); advanceUntilIdle()
+        assertEquals(listOf("nonceaaaaaaa", "nonceaaaaaaa"), line.calls.filter { it.method == "POST" }.map { it.form["nonce"] })
+    }
+
+    @Test fun aSlowNewMessageKeepsItsWordsAndTryAgainSendsTheSameNonce() = test {
+        line.on("/light/new", status = 429, json = """{"v":1,"state":"failed","error":"slow","line":{}}""", once = true)
+        line.on("/light/new", json = """{"state":"sent","error":""}""")
+        var n = 0
+        val vm = NewViewModel(api, "+15559998888", "Sam", nonce = { "nonce${n++}xxxxx" })
+        vm.send("hello"); advanceUntilIdle()
+        assertEquals(Mark.NotSent, vm.state.value.mark)
+        assertEquals(Status.Slow, vm.state.value.why)
+        assertEquals("hello", vm.state.value.text)
+        vm.retry(); advanceUntilIdle()
+        assertEquals(listOf("nonce0xxxxx", "nonce0xxxxx"), line.calls.map { it.form["nonce"] })
+        assertEquals(FindExit.Sent, vm.state.value.done)
+    }
+
+    @Test fun aTooLongNewMessageKeepsItsWordsAndAnEditIsANewSend() = test {
+        line.on("/light/new", status = 400, json = """{"v":1,"state":"failed","error":"too-long","line":{}}""", once = true)
+        line.on("/light/new", json = """{"state":"sent","error":""}""")
+        var n = 0
+        val vm = NewViewModel(api, "+15559998888", "Sam", nonce = { "nonce${n++}xxxxx" })
+        vm.send("a very long hello"); advanceUntilIdle()
+        assertEquals(Mark.NotSent, vm.state.value.mark)
+        assertEquals(Status.TooLong, vm.state.value.why)
+        assertEquals("a very long hello", vm.state.value.text)
+        vm.retry(); advanceUntilIdle()
+        assertEquals(1, line.calls.size)
+        vm.edit()
+        vm.send("hello"); advanceUntilIdle()
+        assertEquals(listOf("nonce0xxxxx", "nonce1xxxxx"), line.calls.map { it.form["nonce"] })
+        assertEquals("hello", line.calls.last().form["text"])
+        assertEquals(FindExit.Sent, vm.state.value.done)
     }
 
     // ---- pairing

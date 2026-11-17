@@ -77,7 +77,9 @@ class NewScreen(
                         state.why?.let {
                             LightText(text = it.line, variant = LightTextVariant.Paragraph, lighten = true, align = TextAlign.End)
                         }
-                        TextAction(Strings.TRY_AGAIN, viewModel::retry, variant = LightTextVariant.Paragraph)
+                        if (state.why != Status.TooLong) {
+                            TextAction(Strings.TRY_AGAIN, viewModel::retry, variant = LightTextVariant.Paragraph)
+                        }
                     }
                     Mark.Sent, null -> Unit
                 }

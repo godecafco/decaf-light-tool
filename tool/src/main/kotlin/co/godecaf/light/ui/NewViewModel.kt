@@ -49,8 +49,9 @@ class NewViewModel(
         post()
     }
 
+    /** Not for words too long to go: those are edited, and an edited send is a new nonce. */
     fun retry() {
-        if (_state.value.mark != Mark.NotSent) return
+        if (_state.value.mark != Mark.NotSent || _state.value.why == Status.TooLong) return
         post()
     }
 
@@ -87,7 +88,7 @@ class NewViewModel(
                         done = if (answer.g.isNotEmpty()) FindExit.Open(answer.g, it.name, it.text) else FindExit.Sent,
                     )
                 }
-                SendState.Failed -> _state.update { it.copy(mark = Mark.NotSent) }
+                SendState.Failed -> _state.update { it.copy(mark = Mark.NotSent, why = Status.ofSend(answer)) }
                 SendState.Unconfirmed -> _state.update { it.copy(mark = Mark.NotConfirmed) }
             }
         }

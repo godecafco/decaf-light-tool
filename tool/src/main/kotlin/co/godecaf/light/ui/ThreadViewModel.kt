@@ -207,10 +207,10 @@ class ThreadViewModel(
         post(out.nonce)
     }
 
-    /** Try again on a reply marked not sent: the same words, the same nonce. */
+    /** Try again on a reply marked not sent: the same words, the same nonce. Not for words too long to go. */
     fun retry(nonce: String) {
         val out = _state.value.outgoing.firstOrNull { it.nonce == nonce } ?: return
-        if (out.mark != Mark.NotSent) return
+        if (out.mark != Mark.NotSent || out.why == Status.TooLong) return
         mark(nonce, Mark.Sending)
         post(nonce)
     }
@@ -249,7 +249,15 @@ class ThreadViewModel(
                 mark(nonce, Mark.Sent)
                 reload()
             }
-            SendState.Failed -> mark(nonce, Mark.NotSent)
+            SendState.Failed -> {
+                val why = Status.ofSend(answer)
+                mark(nonce, Mark.NotSent, why)
+                // too long: the words go back to Reply to be shortened, and send again with a new nonce
+                if (why == Status.TooLong) {
+                    val words = _state.value.outgoing.first { it.nonce == nonce }.text
+                    _state.update { if (it.draft.isBlank()) it.copy(draft = words) else it }
+                }
+            }
             SendState.Unconfirmed -> mark(nonce, Mark.NotConfirmed)
         }
     }
