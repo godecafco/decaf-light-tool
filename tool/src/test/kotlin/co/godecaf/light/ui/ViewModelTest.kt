@@ -245,6 +245,25 @@ class ViewModelTest {
         assertEquals(Scroll(1, 12), vm.scrollOf(ListView.Important))
     }
 
+    @Test fun aQuietRefreshSeesANewMessageByItsTimeAlone() = test {
+        fun page(at: Long, preview: String) =
+            """{"v":1,"line":{"room_epoch":0},"limit":false,"more":false,"threads":[""" +
+                """{"g":"iMessage;-;Maya","name":"Maya","group":false,"at":$at,"me":false,"preview":"$preview","unread":false}]}"""
+        line.on("/light/threads", json = page(1_763_300_000, "hi"), once = true)
+        line.on("/light/threads", json = page(1_763_300_000, "changed words only"), once = true)
+        line.on("/light/threads", json = page(1_763_300_500, "hi"))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        val first = vm.state.value.replaced
+        // the row shows only the name: the same name and time is the same list
+        vm.reload(); advanceUntilIdle()
+        assertEquals(first, vm.state.value.replaced)
+        // a newer message moves the time, so the list is fresh
+        vm.reload(); advanceUntilIdle()
+        assertEquals(first + 1, vm.state.value.replaced)
+        assertEquals(1_763_300_500, vm.state.value.rows.single().at)
+    }
+
     @Test fun aQuietRefreshThatFailsKeepsTheRowsAndShowsTheLine() = test {
         line.on("/light/threads", json = FakeLine.threads(names = arrayOf("Maya")), once = true)
         line.fail("/light/threads", once = true) { LineFailure.StationAway() }

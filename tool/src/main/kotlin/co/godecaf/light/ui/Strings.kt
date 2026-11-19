@@ -24,7 +24,6 @@ object Strings {
     const val EMPTY_UNREAD = "Nothing unread." // approved by Ali 2026-11-17
     const val EMPTY_ALL = "No conversations." // approved by Ali 2026-11-17
     const val OLDER = "Older" // approved by Ali 2026-11-17
-    const val YOU_PREFIX = "You: " // approved by Ali 2026-11-17
     const val SENT_NOTE = "Sent." // approved by Ali 2026-11-17
     const val FIND = "Search" // approved by Ali 2026-11-17
     const val NEW = "New message" // approved by Ali 2026-11-17

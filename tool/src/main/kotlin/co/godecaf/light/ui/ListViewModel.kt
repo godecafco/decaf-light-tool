@@ -212,8 +212,10 @@ class ListViewModel(
             else -> fresh.size <= shown.size && fresh.indices.all { looksSame(shown[it], fresh[it]) }
         }
 
-        /** What a row shows: its name, time and newest message. Not the unread flag, which it does not show. */
-        fun looksSame(a: ThreadRow, b: ThreadRow): Boolean =
-            a.g == b.g && a.name == b.name && a.at == b.at && a.me == b.me && a.preview == b.preview && a.kind == b.kind
+        /**
+         * The same conversation, under the same name, with the same newest message time. A row shows
+         * only its name, but a new message moves it, so the time still tells a changed list.
+         */
+        fun looksSame(a: ThreadRow, b: ThreadRow): Boolean = a.g == b.g && a.name == b.name && a.at == b.at
     }
 }

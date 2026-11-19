@@ -32,8 +32,11 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 
-/** Every list row, the Older row and the Settings row are this tall (LightLazyScrollView needs one height). */
-private const val ROW_UNITS = 5f
+/**
+ * Every list row, the Older row and the Settings row are this tall (LightLazyScrollView needs one
+ * height): one line of the name, sized like Light's own one-line list rows (the ui-demo's 3.5).
+ */
+private const val ROW_UNITS = 3.5f
 
 /** The device's own way of writing times and dates. */
 internal fun deviceWhen() = When(best = { locale, skeleton -> DateFormat.getBestDateTimePattern(locale, skeleton) })
@@ -63,8 +66,6 @@ class ListScreen(
     @Composable
     override fun Content() {
         val state by viewModel.state.collectAsState()
-        val clock = remember { deviceWhen() }
-        val now = System.currentTimeMillis() / 1000
         LaunchedEffect(state.unpaired) { if (state.unpaired) goBack(ListExit.Unpaired) }
 
         fun settings() {
@@ -108,7 +109,7 @@ class ListScreen(
                 ) {
                     items(state.rows.size, key = { state.rows[it].g }) { i ->
                         val row = state.rows[i]
-                        ThreadRowView(row, clock.row(row.at, now)) { openThread(row.g, row.name) }
+                        ThreadRowView(row) { openThread(row.g, row.name) }
                     }
                     if (state.firstLoad) {
                         item { TextRow(Strings.LOADING, lighten = true) }
@@ -167,34 +168,18 @@ private fun Tabs(selected: ListView, limit: Boolean, onSelect: (ListView) -> Uni
     }
 }
 
+/** A conversation in the list: its name only, on one line, cut with an ellipsis — as on the Mac. */
 @Composable
-private fun ThreadRowView(row: ThreadRow, time: String, onClick: () -> Unit) {
-    Column(
+private fun ThreadRowView(row: ThreadRow, onClick: () -> Unit) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_UNITS.gridUnitsAsDp())
             .lightClickable(onClick = onClick)
             .padding(horizontal = 1f.gridUnitsAsDp()),
-        verticalArrangement = Arrangement.Center,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        // the name takes what the time leaves, on one line, cut with an ellipsis
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            LightText(
-                text = row.name,
-                variant = LightTextVariant.Copy,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 1f.gridUnitsAsDp()),
-            )
-            LightText(text = time, variant = LightTextVariant.Paragraph, lighten = true, maxLines = 1)
-        }
-        LightText(
-            text = previewLine(row),
-            variant = LightTextVariant.Paragraph,
-            lighten = true,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        LightText(text = row.name, variant = LightTextVariant.Copy, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -217,7 +202,7 @@ private fun TextRow(
     }
 }
 
-/** The one word a message that is not words stands for, the same in the list and the thread; "" for words. */
+/** The one word a message that is not words stands for in the thread; "" for words. */
 internal fun kindWord(kind: Kind): String = when (kind) {
     Kind.Text -> ""
     Kind.Photo -> Strings.KIND_PHOTO
@@ -226,12 +211,3 @@ internal fun kindWord(kind: Kind): String = when (kind) {
     Kind.File -> Strings.KIND_FILE
 }
 
-/**
- * A row's second line: the newest message's words, or — when it had none (a photo, video,
- * voice note or file) — the word for its kind, so the line is never blank. "You: " first
- * when the person sent it.
- */
-internal fun previewLine(row: ThreadRow): String {
-    val said = row.preview.ifEmpty { kindWord(row.kind) }
-    return if (row.me) Strings.YOU_PREFIX + said else said
-}
