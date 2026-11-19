@@ -28,6 +28,12 @@ object Strings {
     const val SENT_NOTE = "Sent." // approved by Ali 2026-11-17
     const val FIND = "Search" // approved by Ali 2026-11-17
     const val NEW = "New message" // approved by Ali 2026-11-17
+    const val LOADING = "Loading" // DRAFT
+
+    // settings
+    const val SETTINGS = "Settings" // DRAFT
+    const val PAIRED_WITH = "Paired with %s" // DRAFT
+    const val KEEPS_NOTHING = "Your messages stay on your Mac. This phone keeps only the pairing." // DRAFT
 
     // unpair
     const val UNPAIR = "Unpair this phone" // approved by Ali 2026-11-17

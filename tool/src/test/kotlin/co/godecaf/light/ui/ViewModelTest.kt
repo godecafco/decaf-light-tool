@@ -160,6 +160,139 @@ class ViewModelTest {
         assertTrue(vm.state.value.unpaired)
     }
 
+    // ---- the list remembers
+
+    @Test fun loadingShowsOnTheFirstLoadOnly() = test {
+        line.on("/light/threads?view=important", json = FakeLine.threads(names = arrayOf("Maya")))
+        val vm = ListViewModel(api)
+        assertFalse(vm.state.value.settled)
+        vm.reload()
+        assertTrue(vm.state.value.firstLoad)
+        assertFalse(vm.state.value.settled)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.firstLoad)
+        assertTrue(vm.state.value.settled)
+        vm.reload()
+        assertTrue(vm.state.value.loading)
+        assertFalse(vm.state.value.firstLoad)
+        assertEquals(listOf("Maya"), vm.state.value.rows.map { it.name })
+        advanceUntilIdle()
+    }
+
+    @Test fun aFirstLoadThatFailsStillLetsSettingsShow() = test {
+        line.fail("/light/threads") { LineFailure.StationAway() }
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        assertFalse(vm.state.value.firstLoad)
+        assertTrue(vm.state.value.settled)
+    }
+
+    @Test fun switchingBackShowsTheRememberedRowsAtOnceAndAnUnchangedHeadChangesNothing() = test {
+        line.on("/light/threads?view=important&before=", json = FakeLine.threads(names = arrayOf("Older")))
+        line.on("/light/threads?view=important", json = FakeLine.threads(more = true, names = arrayOf("Maya", "Sam")))
+        line.on("/light/threads?view=unread", json = FakeLine.threads(names = arrayOf("Dad")))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        vm.older(); advanceUntilIdle()
+        vm.keepScroll(ListView.Important, 2, 30)
+        vm.show(ListView.Unread)
+        // never seen: nothing to show yet, and Loading
+        assertTrue(vm.state.value.firstLoad)
+        assertTrue(vm.state.value.rows.isEmpty())
+        advanceUntilIdle()
+        val replaced = vm.state.value.replaced
+        vm.show(ListView.Important)
+        // shown at once, the Older page too, before the Mac answers
+        assertEquals(listOf("Maya", "Sam", "Older"), vm.state.value.rows.map { it.name })
+        assertFalse(vm.state.value.firstLoad)
+        assertTrue(vm.state.value.loading)
+        advanceUntilIdle()
+        assertEquals(listOf("Maya", "Sam", "Older"), vm.state.value.rows.map { it.name })
+        assertEquals(replaced, vm.state.value.replaced)
+        assertEquals(Scroll(2, 30), vm.scrollOf(ListView.Important))
+        assertEquals(2, line.count("/light/threads?view=important") - line.count("/light/threads?view=important&before="))
+    }
+
+    @Test fun aChangedHeadReplacesTheListFromTheTop() = test {
+        line.on("/light/threads?view=important", json = FakeLine.threads(names = arrayOf("Maya")))
+        line.on("/light/threads?view=unread", json = FakeLine.threads(names = arrayOf("Dad")), once = true)
+        line.on("/light/threads?view=unread", json = FakeLine.threads(names = arrayOf("Jules", "Dad")))
+        val vm = ListViewModel(api)
+        vm.show(ListView.Unread); advanceUntilIdle()
+        vm.keepScroll(ListView.Unread, 4, 10)
+        vm.show(ListView.Important); advanceUntilIdle()
+        val replaced = vm.state.value.replaced
+        vm.show(ListView.Unread)
+        assertEquals(listOf("Dad"), vm.state.value.rows.map { it.name })
+        advanceUntilIdle()
+        assertEquals(listOf("Jules", "Dad"), vm.state.value.rows.map { it.name })
+        assertEquals(replaced + 1, vm.state.value.replaced)
+        assertEquals(Scroll(), vm.scrollOf(ListView.Unread))
+    }
+
+    @Test fun backFromAConversationKeepsTheRowsAndTheScrollWhenNothingChanged() = test {
+        line.on("/light/threads?view=important", json = FakeLine.threads(names = arrayOf("Maya", "Sam", "Dad")))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        vm.keepScroll(ListView.Important, 1, 12)
+        val before = vm.state.value
+        // what the screen being shown again does
+        vm.reload()
+        assertEquals(before.rows, vm.state.value.rows)
+        advanceUntilIdle()
+        assertEquals(before.rows, vm.state.value.rows)
+        assertEquals(before.replaced, vm.state.value.replaced)
+        assertEquals(Scroll(1, 12), vm.scrollOf(ListView.Important))
+    }
+
+    @Test fun aQuietRefreshThatFailsKeepsTheRowsAndShowsTheLine() = test {
+        line.on("/light/threads", json = FakeLine.threads(names = arrayOf("Maya")), once = true)
+        line.fail("/light/threads", once = true) { LineFailure.StationAway() }
+        line.on("/light/threads", json = FakeLine.threads(names = arrayOf("Maya")))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        vm.reload(); advanceUntilIdle()
+        assertEquals(Status.StationAway, vm.state.value.status)
+        assertEquals(listOf("Maya"), vm.state.value.rows.map { it.name })
+        assertTrue(vm.state.value.loaded)
+        vm.tryAgain(); advanceUntilIdle()
+        assertNull(vm.state.value.status)
+        assertEquals(listOf("Maya"), vm.state.value.rows.map { it.name })
+    }
+
+    @Test fun unpairForgetsTheRememberedLists() = test {
+        line.on("/light/threads", json = FakeLine.threads(names = arrayOf("Maya")))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        vm.show(ListView.Unread); advanceUntilIdle()
+        assertEquals(setOf(ListView.Important, ListView.Unread), vm.remembered)
+        vm.unpair(); advanceUntilIdle()
+        assertTrue(vm.remembered.isEmpty())
+        assertTrue(vm.state.value.rows.isEmpty())
+        assertTrue(vm.state.value.unpaired)
+    }
+
+    // ---- settings
+
+    @Test fun settingsNamesTheMacAndSaysWhatThePhoneKeeps() = test {
+        val vm = SettingsViewModel(read = { pairing().copy(stationName = "Ali's MacBook") }, limit = false)
+        vm.load(); advanceUntilIdle()
+        val s = vm.state.value
+        assertEquals("Paired with Ali's MacBook", s.pairedWith)
+        assertNull(s.limited)
+        assertEquals(Strings.KEEPS_NOTHING, s.keepsNothing)
+    }
+
+    @Test fun settingsLeavesOutABlankNameAndSaysWhenAllIsOff() = test {
+        val vm = SettingsViewModel(read = { pairing().copy(stationName = " ") }, limit = true)
+        vm.load(); advanceUntilIdle()
+        assertNull(vm.state.value.pairedWith)
+        assertEquals(Strings.LIMITED, vm.state.value.limited)
+        val none = SettingsViewModel(read = { null }, limit = false)
+        none.load(); advanceUntilIdle()
+        assertNull(none.state.value.pairedWith)
+    }
+
     // ---- the thread
 
     private val g = "iMessage;-;+15550001111"
@@ -332,6 +465,26 @@ class ViewModelTest {
         val vm = threadVm()
         vm.reload(); advanceUntilIdle()
         assertEquals(Status.NotFound, vm.state.value.status)
+    }
+
+    @Test fun aReplyAnHourAfterTheLastMessageGetsTheTimeAboveIt() = test {
+        line.on("/light/thread?", json = threadJson)
+        line.on("/light/send", json = """{"v":1,"state":"sent","error":""}""")
+        // the last message was at 1763299200
+        val late = ThreadViewModel(api, g, "Maya", now = { 1_763_299_200 + GAP_SECONDS + 60 }, nonce = { "nonceaaaaaaa" })
+        late.reload(); advanceUntilIdle()
+        late.reply("still on?")
+        assertEquals(listOf(Gap.Time), outgoingGaps(late.state.value.messages, late.state.value.outgoing))
+        advanceUntilIdle()
+        // marked as before
+        assertEquals(Mark.Sent, late.state.value.outgoing.single().mark)
+        assertEquals(listOf(Gap.Time), outgoingGaps(late.state.value.messages, late.state.value.outgoing))
+
+        val soon = threadVm()
+        soon.reload(); advanceUntilIdle()
+        soon.reply("yes")
+        assertEquals(listOf(Gap.Same), outgoingGaps(soon.state.value.messages, soon.state.value.outgoing))
+        advanceUntilIdle()
     }
 
     // ---- find and new

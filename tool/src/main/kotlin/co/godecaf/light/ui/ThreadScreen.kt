@@ -167,12 +167,17 @@ class ThreadScreen(
                     if (state.moreAfter) {
                         TextAction(Strings.LATER, viewModel::later, Modifier.padding(top = 1.5f.gridUnitsAsDp()))
                     }
-                    var prevMine: Boolean? = state.messages.lastOrNull()?.me
-                    state.outgoing.forEach { out ->
-                        Space(gapBeforeOutgoing(prevMine))
+                    if (state.loading && !state.loaded) {
+                        LightText(text = Strings.LOADING, variant = LightTextVariant.Copy, lighten = true)
+                    }
+                    val gaps = outgoingGaps(state.messages, state.outgoing)
+                    state.outgoing.forEachIndexed { i, out ->
+                        when (val gap = gaps[i]) {
+                            Gap.First, Gap.Time -> Separator(clock.separator(out.at, now))
+                            Gap.Same, Gap.Turn -> Space(gap)
+                        }
                         Said(mine = true, text = out.text, lighten = out.mark == Mark.Sending || out.mark == Mark.NotConfirmed)
                         OutgoingMark(out) { viewModel.retry(out.nonce) }
-                        prevMine = true
                     }
                 }
             }

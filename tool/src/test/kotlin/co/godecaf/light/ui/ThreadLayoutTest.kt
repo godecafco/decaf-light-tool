@@ -37,6 +37,19 @@ class ThreadLayoutTest {
         assertEquals(Gap.Turn, gapBeforeOutgoing(false))
     }
 
+    @Test fun aReplyFromThisPhoneGetsTheTimeAnHourAfterTheMessageBefore() {
+        assertEquals(Gap.Time, gapBeforeOutgoing(false, prevAt = 1000, at = 1000 + GAP_SECONDS + 1))
+        assertEquals(Gap.Turn, gapBeforeOutgoing(false, prevAt = 1000, at = 1000 + GAP_SECONDS))
+        val messages = listOf(msg(1, 1000))
+        val sent = listOf(
+            Outgoing("a", "hi", 1000 + 2 * GAP_SECONDS, Mark.Sent),
+            Outgoing("b", "again", 1000 + 2 * GAP_SECONDS + 30, Mark.Sending),
+            Outgoing("c", "later", 1000 + 4 * GAP_SECONDS, Mark.NotSent),
+        )
+        assertEquals(listOf(Gap.Time, Gap.Same, Gap.Time), outgoingGaps(messages, sent))
+        assertEquals(listOf(Gap.First), outgoingGaps(emptyList(), sent.take(1)))
+    }
+
     @Test fun theEndIsTheMeasuredEnd() {
         assertEquals(1800, aimTarget(Aim.End(1), max = 1800, y = null, lead = 160, held = 0))
         assertNull(aimTarget(Aim.Stay, max = 1800, y = null, lead = 160, held = 0))

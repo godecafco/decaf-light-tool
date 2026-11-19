@@ -81,6 +81,13 @@ class FindScreen(
                 state.status?.let { StatusLine(it, viewModel::tryAgain) }
                 if (state.nothing) {
                     CenterLine(Strings.FIND_NONE, Modifier.weight(1f))
+                } else if (state.loading && state.results.isEmpty() && state.messages.isEmpty()) {
+                    LightText(
+                        text = Strings.LOADING,
+                        variant = LightTextVariant.Copy,
+                        lighten = true,
+                        modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
+                    )
                 } else {
                     // rows of two heights, at most 32 of them: a plain scroll, not the lazy one
                     LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth(), scrollState = rememberScrollState()) {
@@ -109,7 +116,7 @@ private fun HitRow(hit: MessageHit, time: String, onClick: () -> Unit) {
             .padding(horizontal = 1f.gridUnitsAsDp()),
         verticalArrangement = Arrangement.Center,
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             LightText(
                 text = hit.name,
                 variant = LightTextVariant.Copy,

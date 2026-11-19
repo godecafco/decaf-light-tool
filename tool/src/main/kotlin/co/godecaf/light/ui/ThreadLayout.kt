@@ -31,11 +31,27 @@ fun gapBefore(prev: Message?, m: Message): Gap = when {
     else -> Gap.Same
 }
 
-/** The space before a reply sent from this phone, shown under the thread. */
-fun gapBeforeOutgoing(prevMine: Boolean?): Gap = when (prevMine) {
-    null -> Gap.First
-    true -> Gap.Same
-    false -> Gap.Turn
+/**
+ * The space before a reply sent from this phone, shown under the thread. It counts as said at
+ * [at] (when this phone sent it), so the hour rule puts the time above it as it would a message.
+ */
+fun gapBeforeOutgoing(prevMine: Boolean?, prevAt: Long? = null, at: Long = 0): Gap = when {
+    prevMine == null -> Gap.First
+    prevAt != null && at - prevAt > GAP_SECONDS -> Gap.Time
+    prevMine -> Gap.Same
+    else -> Gap.Turn
+}
+
+/** The space before each of [outgoing], drawn in order under [messages]. */
+fun outgoingGaps(messages: List<Message>, outgoing: List<Outgoing>): List<Gap> {
+    var prevMine: Boolean? = messages.lastOrNull()?.me
+    var prevAt: Long? = messages.lastOrNull()?.at
+    return outgoing.map { out ->
+        gapBeforeOutgoing(prevMine, prevAt, out.at).also {
+            prevMine = true
+            prevAt = out.at
+        }
+    }
 }
 
 /**

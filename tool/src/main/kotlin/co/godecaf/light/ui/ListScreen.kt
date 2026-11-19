@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +32,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 
-/** Every list row, the Older row and the Unpair row are this tall (LightLazyScrollView needs one height). */
+/** Every list row, the Older row and the Settings row are this tall (LightLazyScrollView needs one height). */
 private const val ROW_UNITS = 5f
 
 /** The device's own way of writing times and dates. */
@@ -65,8 +67,19 @@ class ListScreen(
         val now = System.currentTimeMillis() / 1000
         LaunchedEffect(state.unpaired) { if (state.unpaired) goBack(ListExit.Unpaired) }
 
-        fun unpair() {
-            navigateTo({ ConfirmUnpairScreen(it) }) { yes -> if (yes) viewModel.unpair() }
+        fun settings() {
+            navigateTo({ SettingsScreen(it, wiring, state.limit) }) { unpair -> if (unpair) viewModel.unpair() }
+        }
+
+        // each view comes back where it was left; fresh rows that replaced it start at the top
+        val view = state.view
+        val list = remember(view, state.replaced) {
+            val at = viewModel.scrollOf(view)
+            LazyListState(at.index, at.offset)
+        }
+        LaunchedEffect(list) {
+            snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }
+                .collect { (index, offset) -> viewModel.keepScroll(view, index, offset) }
         }
 
         Page {
@@ -90,11 +103,15 @@ class ListScreen(
                 }
                 LightLazyScrollView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    listState = list,
                     uniformItemHeightGridUnits = ROW_UNITS,
                 ) {
                     items(state.rows.size, key = { state.rows[it].g }) { i ->
                         val row = state.rows[i]
                         ThreadRowView(row, clock.row(row.at, now)) { openThread(row.g, row.name) }
+                    }
+                    if (state.firstLoad) {
+                        item { TextRow(Strings.LOADING, lighten = true) }
                     }
                     if (state.loaded && state.rows.isEmpty() && state.status == null) {
                         item { TextRow(emptyLine(state.view), lighten = true) }
@@ -102,7 +119,10 @@ class ListScreen(
                     if (state.more) {
                         item { TextRow(Strings.OLDER, onClick = viewModel::older) }
                     }
-                    item { TextRow(Strings.UNPAIR, lighten = true, onClick = ::unpair) }
+                    if (state.settled) {
+                        // set apart from the rows: its words sit at the foot of a full row
+                        item { TextRow(Strings.SETTINGS, lighten = true, onClick = ::settings, align = Alignment.BottomStart) }
+                    }
                 }
             }
             LightBottomBar(
@@ -157,7 +177,8 @@ private fun ThreadRowView(row: ThreadRow, time: String, onClick: () -> Unit) {
             .padding(horizontal = 1f.gridUnitsAsDp()),
         verticalArrangement = Arrangement.Center,
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
+        // the name takes what the time leaves, on one line, cut with an ellipsis
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             LightText(
                 text = row.name,
                 variant = LightTextVariant.Copy,
@@ -178,14 +199,19 @@ private fun ThreadRowView(row: ThreadRow, time: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TextRow(text: String, lighten: Boolean = false, onClick: (() -> Unit)? = null) {
+private fun TextRow(
+    text: String,
+    lighten: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    align: Alignment = Alignment.CenterStart,
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_UNITS.gridUnitsAsDp())
             .let { if (onClick != null) it.lightClickable(onClick = onClick) else it }
             .padding(horizontal = 1f.gridUnitsAsDp()),
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = align,
     ) {
         LightText(text = text, variant = LightTextVariant.Copy, lighten = lighten, underline = onClick != null && !lighten)
     }
