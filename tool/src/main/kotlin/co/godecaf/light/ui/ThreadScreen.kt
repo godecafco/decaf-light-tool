@@ -3,8 +3,8 @@ package co.godecaf.light.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -13,14 +13,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import co.godecaf.light.api.Kind
 import co.godecaf.light.api.Message
@@ -33,11 +38,12 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 
-/** More than this between two messages puts the time between them. */
-private const val GAP_SECONDS = 3600L
-
 /** How far below the top a message opened from Search sits. */
 private const val FOCUS_LEAD_UNITS = 4f
+
+/** Room above the first line and below the last, so neither is cut by the bars. */
+private const val EDGE_TOP_UNITS = 0.5f
+private const val EDGE_BOTTOM_UNITS = 1f
 
 /** Messages are not as wide as the screen, so mine and theirs read as two sides. */
 private const val MESSAGE_MAX_UNITS = 19f
@@ -70,24 +76,28 @@ class ThreadScreen(
         val scroll = rememberScrollState()
         val clock = remember { deviceWhen() }
         val now = System.currentTimeMillis() / 1000
-        var focusY by remember { mutableIntStateOf(0) }
         val lead = with(LocalDensity.current) { FOCUS_LEAD_UNITS.gridUnitsAsDp().roundToPx() }
+        // the top of each message within the content, as last laid out
+        val ys = remember { mutableStateMapOf<Long, Int>() }
+        // how far below the top of the view the first message was when Earlier was pressed
+        var held by remember { mutableIntStateOf(0) }
+        // a finger on the conversation: stop moving it until the next aim
+        var touched by remember { mutableStateOf(false) }
 
         LaunchedEffect(state.closed) { if (state.closed) goBack() }
 
-        LaunchedEffect(state.toEnd) {
-            // after the new content has been measured
-            withFrameNanos { }
-            withFrameNanos { }
-            scroll.scrollTo(scroll.maxValue)
-        }
-
-        LaunchedEffect(state.toFocus) {
-            if (state.toFocus == 0) return@LaunchedEffect
-            withFrameNanos { }
-            withFrameNanos { }
-            // the message a little below the top, so what led up to it shows too
-            scroll.scrollTo((focusY - lead).coerceIn(0, scroll.maxValue))
+        LaunchedEffect(state.aim) {
+            val aim = state.aim
+            if (aim == Aim.Stay) return@LaunchedEffect
+            touched = false
+            val id = aim.aimedId
+            // follow the measured content, not one guess at it: text, the bars and the window can
+            // all settle a frame or two later, and the last line must end above the bottom bar
+            snapshotFlow { scroll.maxValue to id?.let { ys[it] } }.collect { (max, y) ->
+                if (touched || max == Int.MAX_VALUE) return@collect
+                val target = aimTarget(aim, max, y, lead, held) ?: return@collect
+                if (target != scroll.value) scroll.scrollTo(target)
+            }
         }
 
         Page {
@@ -95,35 +105,74 @@ class ThreadScreen(
             state.status?.let {
                 StatusLine(it, viewModel::tryAgain, Modifier.padding(bottom = 1f.gridUnitsAsDp()))
             }
-            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth(), scrollState = scroll) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp())) {
+            LightScrollView(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val e = awaitPointerEvent(PointerEventPass.Initial)
+                                if (e.type == PointerEventType.Press) touched = true
+                            }
+                        }
+                    },
+                scrollState = scroll,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(
+                        start = 1f.gridUnitsAsDp(),
+                        end = 1f.gridUnitsAsDp(),
+                        top = EDGE_TOP_UNITS.gridUnitsAsDp(),
+                        bottom = EDGE_BOTTOM_UNITS.gridUnitsAsDp(),
+                    ),
+                ) {
                     if (state.more) {
-                        TextAction(Strings.EARLIER, viewModel::earlier, Modifier.padding(bottom = 1.5f.gridUnitsAsDp()))
+                        TextAction(
+                            Strings.EARLIER,
+                            onClick = {
+                                held = (state.messages.firstOrNull()?.let { ys[it.id] } ?: 0) - scroll.value
+                                viewModel.earlier()
+                            },
+                            modifier = Modifier.padding(bottom = 1.5f.gridUnitsAsDp()),
+                        )
                     }
                     var prev: Message? = null
                     state.messages.forEach { m ->
-                        val gap = prev == null || m.at - prev!!.at > GAP_SECONDS
-                        if (gap) Separator(clock.separator(m.at, now))
-                        val newRun = gap || prev?.me != m.me || prev?.who != m.who
-                        if (newRun && !gap) Spacer1()
-                        if (state.group && !m.me && newRun && m.who.isNotEmpty()) {
-                            LightText(text = m.who, variant = LightTextVariant.Paragraph, lighten = true)
+                        val gap = gapBefore(prev, m)
+                        when (gap) {
+                            Gap.First, Gap.Time -> Separator(clock.separator(m.at, now))
+                            Gap.Same, Gap.Turn -> Space(gap)
                         }
-                        val place = if (m.id == state.focus) {
-                            Modifier.onGloballyPositioned { focusY = it.positionInParent().y.toInt() }
-                        } else {
-                            Modifier
+                        if (state.group && !m.me && gap != Gap.Same && m.who.isNotEmpty()) {
+                            LightText(
+                                text = m.who,
+                                variant = LightTextVariant.Paragraph,
+                                lighten = true,
+                                modifier = Modifier.padding(bottom = 0.25f.gridUnitsAsDp()),
+                            )
                         }
-                        Said(mine = m.me, text = words(m), lighten = m.kind != Kind.Text, modifier = place)
+                        val id = m.id
+                        Said(
+                            mine = m.me,
+                            text = words(m),
+                            lighten = m.kind != Kind.Text,
+                            modifier = Modifier.onPlaced {
+                                val y = it.positionInParent().y.toInt()
+                                if (ys[id] != y) ys[id] = y
+                            },
+                        )
                         prev = m
                     }
                     if (state.moreAfter) {
                         TextAction(Strings.LATER, viewModel::later, Modifier.padding(top = 1.5f.gridUnitsAsDp()))
                     }
+                    var prevMine: Boolean? = state.messages.lastOrNull()?.me
                     state.outgoing.forEach { out ->
-                        Spacer1()
+                        Space(gapBeforeOutgoing(prevMine))
                         Said(mine = true, text = out.text, lighten = out.mark == Mark.Sending || out.mark == Mark.NotConfirmed)
                         OutgoingMark(out) { viewModel.retry(out.nonce) }
+                        prevMine = true
                     }
                 }
             }
@@ -139,9 +188,10 @@ class ThreadScreen(
 
 private fun words(m: Message): String = kindWord(m.kind).ifEmpty { m.text }
 
+/** The break above a message; inside one message the lines keep their own tighter spacing. */
 @Composable
-private fun Spacer1() {
-    Spacer(Modifier.height(1f.gridUnitsAsDp()))
+private fun Space(gap: Gap) {
+    if (gap.units > 0f) Spacer(Modifier.height(gap.units.gridUnitsAsDp()))
 }
 
 @Composable
@@ -159,7 +209,7 @@ private fun Separator(text: String) {
 @Composable
 private fun Said(mine: Boolean, text: String, lighten: Boolean, modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier.fillMaxWidth().padding(top = 0.25f.gridUnitsAsDp()),
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         LightText(

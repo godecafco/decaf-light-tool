@@ -177,7 +177,7 @@ class ViewModelTest {
         assertEquals("/light/thread?g=iMessage%3B-%3B%2B15550001111", line.calls.single().path)
         assertEquals(2, vm.state.value.messages.size)
         assertTrue(vm.state.value.more)
-        assertEquals(1, vm.state.value.toEnd)
+        assertEquals(Aim.End(1), vm.state.value.aim)
     }
 
     @Test fun earlierAsksBeforeTheFirstMessage() = test {
@@ -189,6 +189,8 @@ class ViewModelTest {
         vm.earlier(); advanceUntilIdle()
         assertEquals(listOf(90L, 101L, 102L), vm.state.value.messages.map { it.id })
         assertFalse(vm.state.value.more)
+        // the message that was first stays where it was; no jump to the end or the top
+        assertEquals(Aim.Hold(101L, 2), vm.state.value.aim)
     }
 
     @Test fun sendHappyPathShowsSendingThenReloadsOnce() = test {
@@ -403,13 +405,14 @@ class ViewModelTest {
         assertEquals("/light/thread?g=iMessage%3B-%3B%2B15550001111&around=101", line.calls.single().path)
         val s = vm.state.value
         assertEquals(101L, s.focus)
-        assertEquals(1, s.toFocus)
-        assertEquals(0, s.toEnd)
+        assertEquals(Aim.At(101L, 1), s.aim)
         assertTrue(s.more)
         assertTrue(s.moreAfter)
         vm.later(); advanceUntilIdle()
         assertEquals(listOf(100L, 101L, 102L, 103L), vm.state.value.messages.map { it.id })
         assertFalse(vm.state.value.moreAfter)
+        // later pages go in below: the view stays at the message
+        assertEquals(Aim.At(101L, 1), vm.state.value.aim)
     }
 
     @Test fun aReplyFromAThreadOpenedAtAMessageReloadsTheNewest() = test {
@@ -422,7 +425,7 @@ class ViewModelTest {
         assertEquals("/light/thread?g=iMessage%3B-%3B%2B15550001111", line.calls.last().path)
         assertFalse(vm.state.value.moreAfter)
         // the reply scrolls to the end, and so does the newest page that follows it
-        assertEquals(2, vm.state.value.toEnd)
+        assertEquals(Aim.End(3), vm.state.value.aim)
     }
 
     @Test fun newWritesToThePersonButOpensAGroup() = test {

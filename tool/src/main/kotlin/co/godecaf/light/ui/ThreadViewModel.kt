@@ -37,14 +37,15 @@ data class ThreadState(
     val loaded: Boolean = false,
     val loading: Boolean = false,
     val status: Status? = null,
-    /** Bumped when the newest page arrives: the screen scrolls to the end. */
-    val toEnd: Int = 0,
+    /**
+     * Where the screen scrolls: the end when the newest page arrives or a reply goes, the
+     * message the thread was opened at, or the same place after Earlier adds older messages above.
+     */
+    val aim: Aim = Aim.Stay,
     /** Later messages exist: the thread was opened at a message, and there is more after it. */
     val moreAfter: Boolean = false,
-    /** The message the thread was opened at; the screen keeps it in view. */
+    /** The message the thread was opened at. */
     val focus: Long? = null,
-    /** Bumped when the page holding [focus] arrives: the screen scrolls to it. */
-    val toFocus: Int = 0,
     /** Text typed into Reply and left without sending. */
     val draft: String = "",
     /** Done is on its way to the Mac. */
@@ -132,7 +133,7 @@ class ThreadViewModel(
                             status = null,
                             doneFailed = false,
                             focus = at,
-                            toFocus = s.toFocus + 1,
+                            aim = Aim.At(at, s.aim.seq + 1),
                         )
                     }
                     return@launch
@@ -152,7 +153,7 @@ class ThreadViewModel(
                         // a reply that came back as a message no longer needs its own line;
                         // one Messages has not written yet stays, marked sent
                         outgoing = s.outgoing.filter { it.mark != Mark.Sent || !landed(it, c.messages) },
-                        toEnd = s.toEnd + 1,
+                        aim = Aim.End(s.aim.seq + 1),
                     )
                 }
             } catch (e: Exception) {
@@ -171,7 +172,15 @@ class ThreadViewModel(
                 val c = api.thread(s.g, before = first.id)
                 _state.update { st ->
                     val known = st.messages.map { it.id }.toSet()
-                    st.copy(messages = c.messages.filter { it.id !in known } + st.messages, more = c.more, loading = false, status = null)
+                    val older = c.messages.filter { it.id !in known }
+                    st.copy(
+                        messages = older + st.messages,
+                        more = c.more,
+                        loading = false,
+                        status = null,
+                        // the message that was first stays where it was on screen
+                        aim = if (older.isEmpty()) st.aim else Aim.Hold(first.id, st.aim.seq + 1),
+                    )
                 }
             } catch (e: Exception) {
                 fail(e)
@@ -203,7 +212,7 @@ class ThreadViewModel(
         val words = text.trim()
         if (words.isEmpty()) return
         val out = Outgoing(nonce(), words, now(), Mark.Sending)
-        _state.update { it.copy(outgoing = it.outgoing + out, draft = "", toEnd = it.toEnd + 1) }
+        _state.update { it.copy(outgoing = it.outgoing + out, draft = "", aim = Aim.End(it.aim.seq + 1)) }
         post(out.nonce)
     }
 
