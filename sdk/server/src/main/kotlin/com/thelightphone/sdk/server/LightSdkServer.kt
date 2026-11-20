@@ -16,6 +16,7 @@ import android.os.UserHandle
 import android.util.Log
 import com.thelightphone.sdk.server.backup.BackupCapableTool
 import com.thelightphone.sdk.server.backup.SmsBackupExclusion
+import com.thelightphone.sdk.server.toolmanager.UsbTethering
 import com.thelightphone.toolmanager.AndroidKeystoreKeyCipher
 import com.thelightphone.toolmanager.BranchView
 import com.thelightphone.toolmanager.DataView
@@ -269,6 +270,14 @@ object LightSdkServer {
             )
         }
 
+    /**
+     * Returns the package of the app that handles full-screen text entry, or null if there isn't
+     * one. Tools ask for it through GetKeyboardPackage.
+     *
+     * Settable from enclosing application!! May be run on any thread
+     */
+    var getKeyboardPackage: () -> String? = { null }
+
     var foregroundSelfWithCallback: (componentToReturnTo: ComponentName) -> Unit = {
         Log.e(TAG, "Server wants to foreground itself but does not know how!")
     }
@@ -366,6 +375,12 @@ object LightSdkServer {
     var foregroundToolManagerUi: (activityToReplace: Activity, path: String?) -> Unit = { _, _ ->
         // if activityToReplace is not the ToolManager UI already, relaunch the ToolManager UI
     }
+
+    /**
+     * USB tethering for the tool manager (see [UsbTethering]). Needs platform APIs, so the host app
+     * provides it. Null means no USB available, and the tool manager runs over Wi-Fi.
+     */
+    var provideUsbTethering: (Context) -> UsbTethering? = { null }
 
     var isNetworkApprovedForToolManager: (LocalNetworkInfo) -> Boolean = {
         // by default don't trust any network. This MUST be overridden

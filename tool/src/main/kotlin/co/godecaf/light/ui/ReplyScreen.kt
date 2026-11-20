@@ -69,7 +69,7 @@ fun Editor(
         submitLabel = submitLabel,
         submitIcon = submitIcon,
         singleLine = singleLine,
-        initialCaps = !singleLine,
+        autoCapitalize = !singleLine,
         modifier = Modifier.background(LightThemeTokens.colors.background),
     )
 }
