@@ -2,6 +2,7 @@ package co.godecaf.light.ui
 
 import androidx.lifecycle.viewModelScope
 import co.godecaf.light.api.ApiProblem
+import co.godecaf.light.api.CodeRow
 import co.godecaf.light.api.LightApi
 import co.godecaf.light.api.ListView
 import co.godecaf.light.api.ThreadRow
@@ -26,6 +27,8 @@ data class ListState(
     /** The Mac has turned All off: the tab is hidden. */
     val limit: Boolean = false,
     val rows: List<ThreadRow> = emptyList(),
+    /** The Codes view's rows, newest first; empty on the other views. */
+    val codes: List<CodeRow> = emptyList(),
     val more: Boolean = false,
     /** The station's cursor for the page after [rows]; null when it sent none. */
     val next: String? = null,
@@ -67,8 +70,13 @@ class ListViewModel(
 
     private val kept = HashMap<ListView, Kept>()
 
+    /** What the Codes view last showed, and where it was scrolled; null until it has answered. */
+    private var keptCodes: List<CodeRow>? = null
+    private var codesScroll = Scroll()
+
     /** The views remembered now; for tests. */
-    internal val remembered: Set<ListView> get() = kept.keys.toSet()
+    internal val remembered: Set<ListView>
+        get() = kept.keys.toSet() + (if (keptCodes != null) setOf(ListView.Codes) else emptySet())
 
     override fun onScreenShow(screen: SimpleLightScreen<ListExit>) {
         _state.update { it.copy(sentNote = false) }
@@ -79,13 +87,15 @@ class ListViewModel(
         if (view == ListView.All && _state.value.limit) return
         job?.cancel()
         val k = kept[view]
+        val codes = if (view == ListView.Codes) keptCodes else null
         _state.update {
             it.copy(
                 view = view,
                 rows = k?.rows.orEmpty(),
+                codes = codes.orEmpty(),
                 more = k?.more ?: false,
                 next = k?.next,
-                loaded = k != null,
+                loaded = if (view == ListView.Codes) codes != null else k != null,
                 loading = false,
                 status = null,
             )
@@ -96,10 +106,15 @@ class ListViewModel(
     fun tryAgain() = reload()
 
     /** Where [view] was scrolled to when last seen. */
-    fun scrollOf(view: ListView): Scroll = kept[view]?.scroll ?: Scroll()
+    fun scrollOf(view: ListView): Scroll =
+        if (view == ListView.Codes) codesScroll else kept[view]?.scroll ?: Scroll()
 
     /** The screen reports where the person has scrolled the view it shows. */
     fun keepScroll(view: ListView, index: Int, offset: Int) {
+        if (view == ListView.Codes) {
+            if (keptCodes != null) codesScroll = Scroll(index, offset)
+            return
+        }
         val k = kept[view] ?: return
         kept[view] = Kept(k.rows, k.more, k.next, Scroll(index, offset))
     }
@@ -111,7 +126,9 @@ class ListViewModel(
     fun unpair() {
         job?.cancel()
         kept.clear()
-        _state.update { it.copy(rows = emptyList(), more = false, next = null, loaded = false, loading = false) }
+        keptCodes = null
+        codesScroll = Scroll()
+        _state.update { it.copy(rows = emptyList(), codes = emptyList(), more = false, next = null, loaded = false, loading = false) }
         viewModelScope.launch {
             forget()
             _state.update { it.copy(unpaired = true) }
@@ -132,6 +149,10 @@ class ListViewModel(
     private var pagingOlder = false
 
     private fun load(older: Boolean) {
+        if (_state.value.view == ListView.Codes) {
+            if (!older) loadCodes()
+            return
+        }
         job?.cancel()
         pagingOlder = older
         val view = _state.value.view
@@ -192,6 +213,46 @@ class ListViewModel(
                 _state.update { it.copy(loading = false, unpaired = true) }
             } catch (e: Exception) {
                 // the rows on screen stay; the line and Try again go above them
+                val status = Status.of(e)
+                _state.update { it.copy(loading = false, status = status) }
+            }
+        }
+    }
+
+    /**
+     * The Codes view, asked of `/light/codes`: one page, no Older. Quiet when it has rows to show;
+     * the same codes change nothing, new ones replace them from the top. A Mac without the route
+     * (an older Decaf, 404) says it could not do that.
+     */
+    private fun loadCodes() {
+        job?.cancel()
+        pagingOlder = false
+        _state.update { it.copy(loading = true) }
+        job = viewModelScope.launch {
+            try {
+                val codes = api.codes()
+                _state.update {
+                    if (it.view != ListView.Codes) return@update it
+                    val fresh = it.loaded && it.codes != codes
+                    it.copy(
+                        codes = codes,
+                        more = false,
+                        next = null,
+                        loaded = true,
+                        loading = false,
+                        status = null,
+                        replaced = if (fresh) it.replaced + 1 else it.replaced,
+                    )
+                }
+                if (_state.value.view == ListView.Codes) {
+                    if (keptCodes != null && keptCodes != codes) codesScroll = Scroll()
+                    keptCodes = codes
+                }
+            } catch (e: LineFailure.NotPaired) {
+                _state.update { it.copy(loading = false, unpaired = true) }
+            } catch (e: ApiProblem.NotFound) {
+                _state.update { it.copy(loading = false, status = Status.Trouble) }
+            } catch (e: Exception) {
                 val status = Status.of(e)
                 _state.update { it.copy(loading = false, status = status) }
             }

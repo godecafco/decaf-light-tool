@@ -11,8 +11,22 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 
-/** The three lists. `wire` is the `view=` value. */
-enum class ListView(val wire: String) { Important("important"), Unread("unread"), All("all") }
+/**
+ * The list's tabs. For the three conversation lists `wire` is the `view=` value of
+ * `/light/threads`; [Codes] is not one of them: it is asked of `/light/codes` ([LightApi.codes]).
+ */
+enum class ListView(val wire: String) { Important("important"), Unread("unread"), All("all"), Codes("codes") }
+
+/** A verification code that came in on the Mac. Not a conversation: it opens nothing. */
+data class CodeRow(
+    val code: String,
+    /** The sender's name, or its number or short code as the Mac shows it. */
+    val from: String,
+    /** Unix seconds. */
+    val at: Long,
+    /** The message, at most 160 characters. */
+    val text: String,
+)
 
 data class ThreadRow(
     val g: String,
@@ -107,6 +121,7 @@ class LightApi(private val line: Line) {
 
     /** [before] is the previous page's [ThreadPage.next], or (from an older station) the last row's `at`. */
     suspend fun threads(view: ListView, before: String? = null): ThreadPage {
+        require(view != ListView.Codes) { "codes are not a thread list" }
         val path = "/light/threads?view=" + Http.enc(view.wire) + (before?.let { "&before=" + Http.enc(it) } ?: "")
         val json = check(line.get(path))
         return ThreadPage(
@@ -115,6 +130,19 @@ class LightApi(private val line: Line) {
             more = bool(json["more"]),
             next = str(json["next"]).ifEmpty { null },
         )
+    }
+
+    /**
+     * The codes that came in on the Mac in the last day, newest first. A Mac without the route
+     * answers 404, thrown as [ApiProblem.NotFound]. A row with no code is left out.
+     */
+    suspend fun codes(): List<CodeRow> {
+        val json = check(line.get("/light/codes"))
+        return arr(json["codes"]).mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val code = str(o["code"]).trim().ifEmpty { return@mapNotNull null }
+            CodeRow(code, str(o["from"]), long(o["at"]) ?: 0, str(o["text"]))
+        }
     }
 
     /**

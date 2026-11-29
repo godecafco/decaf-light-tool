@@ -291,6 +291,125 @@ class ViewModelTest {
         assertTrue(vm.state.value.unpaired)
     }
 
+    // ---- codes
+
+    private fun codes(vararg codes: String): String {
+        val rows = codes.mapIndexed { i, c ->
+            """{"code":"$c","from":"72975","at":${1_763_300_000 - i * 60},"text":"Your code is $c"}"""
+        }
+        return """{"v":1,"line":{"room_epoch":0},"codes":[${rows.joinToString(",")}]}"""
+    }
+
+    @Test fun codesLoadNewestFirstAsTheMacSendsThem() = test {
+        line.on("/light/threads", json = FakeLine.threads(names = arrayOf("Maya")))
+        line.on("/light/codes", json = codes("481516", "234234"))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        vm.show(ListView.Codes)
+        assertTrue(vm.state.value.firstLoad)
+        advanceUntilIdle()
+        val s = vm.state.value
+        assertEquals(ListView.Codes, s.view)
+        assertEquals(listOf("481516", "234234"), s.codes.map { it.code })
+        assertEquals("72975", s.codes.first().from)
+        assertEquals(1_763_300_000, s.codes.first().at)
+        assertTrue(s.loaded)
+        assertFalse(s.more)
+        assertNull(s.status)
+        assertEquals("/light/codes", line.calls.last().path)
+        assertEquals(0, line.count("/light/threads?view=codes"))
+    }
+
+    @Test fun codesAreThereWhenAllIsOff() = test {
+        line.on("/light/threads", json = FakeLine.threads(limit = true, names = arrayOf("Maya")))
+        line.on("/light/codes", json = codes("481516"))
+        val vm = ListViewModel(api)
+        vm.reload(); advanceUntilIdle()
+        assertTrue(vm.state.value.limit)
+        vm.show(ListView.Codes); advanceUntilIdle()
+        assertEquals(ListView.Codes, vm.state.value.view)
+        assertEquals(listOf("481516"), vm.state.value.codes.map { it.code })
+    }
+
+    @Test fun noCodesIsLoadedAndEmpty() = test {
+        line.on("/light/codes", json = """{"v":1,"line":{"room_epoch":0},"codes":[]}""")
+        val vm = ListViewModel(api)
+        vm.show(ListView.Codes); advanceUntilIdle()
+        assertTrue(vm.state.value.loaded)
+        assertTrue(vm.state.value.codes.isEmpty())
+        assertNull(vm.state.value.status)
+        assertTrue(vm.state.value.settled)
+    }
+
+    @Test fun anOlderMacWithoutCodesSaysItCouldNotDoThat() = test {
+        line.on("/light/codes", status = 404, json = "{}")
+        val vm = ListViewModel(api)
+        vm.show(ListView.Codes); advanceUntilIdle()
+        assertEquals(Status.Trouble, vm.state.value.status)
+        assertEquals(Strings.TROUBLE, vm.state.value.status?.line)
+        assertTrue(vm.state.value.codes.isEmpty())
+        assertTrue(vm.state.value.settled)
+    }
+
+    @Test fun aQuietCodesRefreshKeepsTheRowsAndANewCodeGoesOnTop() = test {
+        line.on("/light/threads", json = FakeLine.threads(names = arrayOf("Maya")))
+        line.on("/light/codes", json = codes("481516"), once = true)
+        line.on("/light/codes", json = codes("481516"), once = true)
+        line.fail("/light/codes", once = true) { LineFailure.StationAway() }
+        line.on("/light/codes", json = codes("777000", "481516"))
+        val vm = ListViewModel(api)
+        vm.show(ListView.Codes); advanceUntilIdle()
+        vm.keepScroll(ListView.Codes, 1, 5)
+        vm.show(ListView.Important); advanceUntilIdle()
+        val replaced = vm.state.value.replaced
+        // remembered: shown at once, asked again quietly, unchanged
+        vm.show(ListView.Codes)
+        assertEquals(listOf("481516"), vm.state.value.codes.map { it.code })
+        assertFalse(vm.state.value.firstLoad)
+        advanceUntilIdle()
+        assertEquals(listOf("481516"), vm.state.value.codes.map { it.code })
+        assertEquals(replaced, vm.state.value.replaced)
+        assertEquals(Scroll(1, 5), vm.scrollOf(ListView.Codes))
+        // a refresh that fails keeps them and shows the line
+        vm.reload(); advanceUntilIdle()
+        assertEquals(Status.StationAway, vm.state.value.status)
+        assertEquals(listOf("481516"), vm.state.value.codes.map { it.code })
+        // a new code: fresh rows from the top
+        vm.tryAgain(); advanceUntilIdle()
+        assertNull(vm.state.value.status)
+        assertEquals(listOf("777000", "481516"), vm.state.value.codes.map { it.code })
+        assertEquals(replaced + 1, vm.state.value.replaced)
+        assertEquals(Scroll(), vm.scrollOf(ListView.Codes))
+    }
+
+    @Test fun codesAreForgottenOnUnpair() = test {
+        line.on("/light/codes", json = codes("481516"))
+        val vm = ListViewModel(api)
+        vm.show(ListView.Codes); advanceUntilIdle()
+        assertEquals(setOf(ListView.Codes), vm.remembered)
+        vm.unpair(); advanceUntilIdle()
+        assertTrue(vm.remembered.isEmpty())
+        assertTrue(vm.state.value.codes.isEmpty())
+    }
+
+    @Test fun codesParseTolerantly() = test {
+        line.on("/light/codes", json = """{"v":1,"codes":[
+            {"code":"123456","from":"Chase","at":1763300000,"text":"Chase: 123456","extra":true},
+            {"code":"","from":"x","at":1},
+            {"from":"no code"},
+            "junk",
+            {"code":"G-552211"}]}""")
+        val got = api.codes()
+        assertEquals(listOf("123456", "G-552211"), got.map { it.code })
+        assertEquals("", got[1].from)
+        assertEquals(0, got[1].at)
+    }
+
+    @Test fun codesWithNoListAreNone() = test {
+        line.on("/light/codes", json = """{"v":1,"line":{"room_epoch":0}}""")
+        assertTrue(api.codes().isEmpty())
+    }
+
     // ---- settings
 
     @Test fun settingsNamesTheMacAndSaysWhatThePhoneKeeps() = test {

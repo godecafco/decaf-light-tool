@@ -18,6 +18,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import co.godecaf.light.api.CodeRow
 import co.godecaf.light.api.Kind
 import co.godecaf.light.api.ListView
 import co.godecaf.light.api.ThreadRow
@@ -37,6 +38,12 @@ import com.thelightphone.sdk.ui.lightClickable
  * height): one line of the name, sized like Light's own one-line list rows (the ui-demo's 3.5).
  */
 private const val ROW_UNITS = 3.5f
+
+/**
+ * The Codes view's rows (and its Loading, empty and Settings rows: one height per list): the code
+ * in Heading, a size up from the names, over one Paragraph line.
+ */
+private const val CODE_ROW_UNITS = 5f
 
 /** The device's own way of writing times and dates. */
 internal fun deviceWhen() = When(best = { locale, skeleton -> DateFormat.getBestDateTimePattern(locale, skeleton) })
@@ -74,6 +81,10 @@ class ListScreen(
 
         // each view comes back where it was left; fresh rows that replaced it start at the top
         val view = state.view
+        val codesView = view == ListView.Codes
+        val rowUnits = if (codesView) CODE_ROW_UNITS else ROW_UNITS
+        val clock = remember { deviceWhen() }
+        val now = System.currentTimeMillis() / 1000
         val list = remember(view, state.replaced) {
             val at = viewModel.scrollOf(view)
             LazyListState(at.index, at.offset)
@@ -105,24 +116,32 @@ class ListScreen(
                 LightLazyScrollView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     listState = list,
-                    uniformItemHeightGridUnits = ROW_UNITS,
+                    uniformItemHeightGridUnits = rowUnits,
                 ) {
-                    items(state.rows.size, key = { state.rows[it].g }) { i ->
-                        val row = state.rows[i]
-                        ThreadRowView(row) { openThread(row.g, row.name) }
+                    if (codesView) {
+                        items(state.codes.size) { i ->
+                            val code = state.codes[i]
+                            CodeRowView(code, clock.row(code.at, now))
+                        }
+                    } else {
+                        items(state.rows.size, key = { state.rows[it].g }) { i ->
+                            val row = state.rows[i]
+                            ThreadRowView(row) { openThread(row.g, row.name) }
+                        }
                     }
                     if (state.firstLoad) {
-                        item { TextRow(Strings.LOADING, lighten = true) }
+                        item { TextRow(Strings.LOADING, rowUnits, lighten = true) }
                     }
-                    if (state.loaded && state.rows.isEmpty() && state.status == null) {
-                        item { TextRow(emptyLine(state.view), lighten = true) }
+                    val empty = if (codesView) state.codes.isEmpty() else state.rows.isEmpty()
+                    if (state.loaded && empty && state.status == null) {
+                        item { TextRow(emptyLine(state.view), rowUnits, lighten = true) }
                     }
                     if (state.more) {
-                        item { TextRow(Strings.OLDER, onClick = viewModel::older) }
+                        item { TextRow(Strings.OLDER, rowUnits, onClick = viewModel::older) }
                     }
                     if (state.settled) {
                         // set apart from the rows: its words sit at the foot of a full row
-                        item { TextRow(Strings.SETTINGS, lighten = true, onClick = ::settings, align = Alignment.BottomStart) }
+                        item { TextRow(Strings.SETTINGS, rowUnits, lighten = true, onClick = ::settings, align = Alignment.BottomStart) }
                     }
                 }
             }
@@ -140,9 +159,14 @@ private fun emptyLine(view: ListView) = when (view) {
     ListView.Important -> Strings.EMPTY_IMPORTANT
     ListView.Unread -> Strings.EMPTY_UNREAD
     ListView.All -> Strings.EMPTY_ALL
+    ListView.Codes -> Strings.CODES_EMPTY
 }
 
-/** Plain words across the top of the content; the selected one underlined. */
+/**
+ * Plain words across the top of the content; the selected one underlined. Codes shows whatever
+ * the Mac's All setting is. The four words in Copy, 1.5 units apart, come to about 900 of the
+ * 1,000 px between the side margins on the 1080-wide screen, so the spacing stays as it was.
+ */
 @Composable
 private fun Tabs(selected: ListView, limit: Boolean, onSelect: (ListView) -> Unit) {
     val views = ListView.entries.filter { it != ListView.All || !limit }
@@ -158,8 +182,10 @@ private fun Tabs(selected: ListView, limit: Boolean, onSelect: (ListView) -> Uni
                     ListView.Important -> Strings.VIEW_IMPORTANT
                     ListView.Unread -> Strings.VIEW_UNREAD
                     ListView.All -> Strings.VIEW_ALL
+                    ListView.Codes -> Strings.VIEW_CODES
                 },
                 variant = LightTextVariant.Copy,
+                maxLines = 1,
                 underline = view == selected,
                 lighten = view != selected,
                 modifier = Modifier.lightClickable { onSelect(view) },
@@ -183,9 +209,38 @@ private fun ThreadRowView(row: ThreadRow, onClick: () -> Unit) {
     }
 }
 
+/**
+ * A code: the code itself in Heading, the most prominent thing in the row, then one lighter line
+ * with who sent it and when. Not a conversation: it opens nothing.
+ */
+@Composable
+private fun CodeRowView(code: CodeRow, time: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(CODE_ROW_UNITS.gridUnitsAsDp())
+            .padding(horizontal = 1f.gridUnitsAsDp()),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        LightText(text = code.code, variant = LightTextVariant.Heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            LightText(
+                text = code.from,
+                variant = LightTextVariant.Paragraph,
+                lighten = true,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 1f.gridUnitsAsDp()),
+            )
+            LightText(text = time, variant = LightTextVariant.Paragraph, lighten = true, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 private fun TextRow(
     text: String,
+    units: Float = ROW_UNITS,
     lighten: Boolean = false,
     onClick: (() -> Unit)? = null,
     align: Alignment = Alignment.CenterStart,
@@ -193,7 +248,7 @@ private fun TextRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ROW_UNITS.gridUnitsAsDp())
+            .height(units.gridUnitsAsDp())
             .let { if (onClick != null) it.lightClickable(onClick = onClick) else it }
             .padding(horizontal = 1f.gridUnitsAsDp()),
         contentAlignment = align,

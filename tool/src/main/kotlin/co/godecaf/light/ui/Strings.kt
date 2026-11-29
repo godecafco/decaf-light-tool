@@ -20,9 +20,11 @@ object Strings {
     const val VIEW_IMPORTANT = "Important" // approved by Ali 2026-11-17
     const val VIEW_UNREAD = "Unread" // approved by Ali 2026-11-17
     const val VIEW_ALL = "All" // approved by Ali 2026-11-17
+    const val VIEW_CODES = "Codes" // DRAFT
     const val EMPTY_IMPORTANT = "Nothing important." // approved by Ali 2026-11-17
     const val EMPTY_UNREAD = "Nothing unread." // approved by Ali 2026-11-17
     const val EMPTY_ALL = "No conversations." // approved by Ali 2026-11-17
+    const val CODES_EMPTY = "No codes in the last day." // DRAFT
     const val OLDER = "Older" // approved by Ali 2026-11-17
     const val SENT_NOTE = "Sent." // approved by Ali 2026-11-17
     const val FIND = "Search" // approved by Ali 2026-11-17
