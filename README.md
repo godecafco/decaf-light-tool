@@ -7,8 +7,8 @@ running [Decaf](https://godecaf.co). The tool needs that Mac; it does nothing by
 
 - Your reply, and which conversation it is for. It goes to your own Mac, encrypted so that
   only your Mac can read it.
-- Requests for your conversation list, messages and searches, to your own Mac, encrypted
-  the same way.
+- Requests for your conversation list, messages, searches and the last day's sign-in
+  codes, to your own Mac, encrypted the same way.
 - When pairing, one request to Decaf's license server for a pass to use the relay. It
   contains a random-looking room name and nothing else.
 
